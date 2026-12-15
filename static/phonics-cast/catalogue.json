@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "checkedOn": "2026-12-16",
+  "seriesUrl": "https://newzealandcurriculum.tahurangi.education.govt.nz/ready-to-read-phonics-plus-series-introduction/5637201615.p",
+  "levels": [
+    {
+      "id": "fixture",
+      "label": "Development fixture",
+      "sourceUrl": "https://newzealandcurriculum.tahurangi.education.govt.nz/ready-to-read-phonics-plus-series-introduction/5637201615.p"
+    }
+  ],
+  "books": [
+    {
+      "id": "fixture-read-together",
+      "title": "Read Together Fixture",
+      "level": "fixture",
+      "order": 0,
+      "sourcePhaseUrl": "https://newzealandcurriculum.tahurangi.education.govt.nz/ready-to-read-phonics-plus-series-introduction/5637201615.p",
+      "sourceBookUrl": null,
+      "pdfUrl": null,
+      "pdfPath": "books/fixture/fixture-read-together.pdf",
+      "metadataPath": "metadata/fixture-read-together.json",
+      "sha256": "93b350d62d1d3e86c527ec589b10ba916216672c2c6104a031f134726ef44dda",
+      "rightsStatus": "approved-fixture",
+      "assetStatus": "ready"
+    }
+  ]
+}

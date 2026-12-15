@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Read Together Receiver</title>
+  <script src="//www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="stage">
+    <canvas id="pdf-canvas"></canvas>
+    <div id="overlay" aria-hidden="true"></div>
+  </div>
+  <div id="attribution">Ready to Read Phonics Plus · Independent Read Together receiver · Not Ministry-endorsed</div>
+  <div id="status">Waiting for sender…</div>
+  <script type="module" src="receiver.js"></script>
+</body>
+</html>

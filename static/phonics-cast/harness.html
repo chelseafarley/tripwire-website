@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Read Together Receiver Harness</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 16px; }
+    iframe { width: 100%; height: 70vh; border: 1px solid #ccc; }
+    textarea { width: 100%; height: 120px; }
+  </style>
+</head>
+<body>
+  <h1>Receiver browser harness</h1>
+  <p>Loads the receiver in iframe (no CAF). Paste a state JSON and send.</p>
+  <iframe id="frame" src="./index.html"></iframe>
+  <textarea id="payload">{
+{
+  "v": 1,
+  "type": "state",
+  "sessionId": "harness",
+  "seq": 1,
+  "bookId": "fixture-read-together",
+  "assetVersion": "local",
+  "pageIndex": 1,
+  "selection": { "wordIndex": 0, "start": 0, "end": 4 },
+  "highlightColor": "yellow"
+}
+</textarea>
+  <button id="send">Send state</button>
+  <pre id="log"></pre>
+  <script>
+    const NAMESPACE = 'urn:x-cast:com.readtogether.phonics.v1';
+    const frame = document.getElementById('frame');
+    const log = document.getElementById('log');
+    window.addEventListener('message', (event) => {
+      if (!event.data || event.data.channel !== NAMESPACE) return;
+      log.textContent += JSON.stringify(event.data.payload, null, 2) + '\n';
+    });
+    document.getElementById('send').onclick = () => {
+      const payload = JSON.parse(document.getElementById('payload').value);
+      frame.contentWindow.postMessage({ channel: NAMESPACE, payload }, '*');
+    };
+  </script>
+</body>
+</html>
