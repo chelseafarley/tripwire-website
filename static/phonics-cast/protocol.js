@@ -258,9 +258,9 @@ export function createReceiverRuntime({ slots, canvas, overlay, setStatus }) {
     // Cast receivers still ship an old Chromium. The worker calls
     // Array.prototype.at during startup, so polyfills must run first.
     const base = new URL('.', window.location.href);
-    const polyfillSrc = new URL('cast-polyfills.js?v=20261216h', base).href;
-    const pdfSrc = new URL('vendor/pdfjs/pdf.js?v=20261216h', base).href;
-    const workerSrc = new URL('vendor/pdfjs/pdf.worker.js?v=20261216h', base).href;
+    const polyfillSrc = new URL('cast-polyfills.js?v=20261216i', base).href;
+    const pdfSrc = new URL('vendor/pdfjs/pdf.js?v=20261216i', base).href;
+    const workerSrc = new URL('vendor/pdfjs/pdf.worker.js?v=20261216i', base).href;
     if (!window.__castPolyfills || typeof Array.prototype.at !== 'function') {
       window.__castPolyfills = false;
       await loadScript(polyfillSrc);
@@ -434,6 +434,9 @@ export async function applyState(runtime, data) {
       disableStream: true,
       disableAutoFetch: true,
       isEvalSupported: false,
+      // Cast can expose OffscreenCanvas and still fail to turn PDF images into
+      // bitmaps, which leaves picture pages blank. Raw image data still paints.
+      isOffscreenCanvasSupported: false,
     }).promise;
     s.setBook(data.bookId, doc);
   }
