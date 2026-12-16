@@ -258,9 +258,9 @@ export function createReceiverRuntime({ slots, canvas, overlay, setStatus }) {
     // Cast receivers still ship an old Chromium. The worker calls
     // Array.prototype.at during startup, so polyfills must run first.
     const base = new URL('.', window.location.href);
-    const polyfillSrc = new URL('cast-polyfills.js?v=20261216i', base).href;
-    const pdfSrc = new URL('vendor/pdfjs/pdf.js?v=20261216i', base).href;
-    const workerSrc = new URL('vendor/pdfjs/pdf.worker.js?v=20261216i', base).href;
+    const polyfillSrc = new URL('cast-polyfills.js?v=20261216j', base).href;
+    const pdfSrc = new URL('vendor/pdfjs/pdf.js?v=20261216j', base).href;
+    const workerSrc = new URL('vendor/pdfjs/pdf.worker.js?v=20261216j', base).href;
     if (!window.__castPolyfills || typeof Array.prototype.at !== 'function') {
       window.__castPolyfills = false;
       await loadScript(polyfillSrc);
@@ -381,11 +381,16 @@ async function renderPageIntoSlot(pdfDoc, pageIndex, slot, maxW, maxH) {
   const canvas = slot.canvas;
   canvas.width = viewport.width;
   canvas.height = viewport.height;
+  // Keep the rendered aspect ratio. A fixed width and height plus max-width
+  // was squashing landscape pages into a square and clipping teaching notes.
   canvas.style.width = `${viewport.width}px`;
-  canvas.style.height = `${viewport.height}px`;
+  canvas.style.height = 'auto';
+  canvas.style.aspectRatio = `${viewport.width} / ${viewport.height}`;
+  canvas.style.maxWidth = '100%';
+  canvas.style.maxHeight = '100%';
   if (slot.overlay) {
-    slot.overlay.style.width = `${viewport.width}px`;
-    slot.overlay.style.height = `${viewport.height}px`;
+    slot.overlay.style.width = '';
+    slot.overlay.style.height = '';
   }
   const task = page.render({ canvasContext: canvas.getContext('2d'), viewport });
   await task.promise;
