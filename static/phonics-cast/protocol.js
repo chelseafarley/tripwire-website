@@ -19,7 +19,7 @@ export function validateStateMessage(data, approvedBookIds) {
     }
     return { ok: true };
   }
-  if (data.type !== 'state') {
+  if (data.type !== 'state' && data.type !== 'prefetch') {
     return { ok: false, code: 'BAD_TYPE', message: 'expected state' };
   }
   if (typeof data.sessionId !== 'string' || !data.sessionId) {
@@ -143,6 +143,17 @@ function bookUsesSpreads(pages) {
   return low / mid.length >= 0.35;
 }
 
+export function neighborSpreadsForBook(metadata, displayPages) {
+  const pageCount = metadata && Array.isArray(metadata.pages) ? metadata.pages.length : 0;
+  if (!pageCount || !Array.isArray(displayPages) || !displayPages.length) return [];
+  const first = displayPages[0];
+  const last = displayPages[displayPages.length - 1];
+  const spreads = [];
+  if (first > 0) spreads.push(displayPagesForBook(metadata, first - 1));
+  if (last < pageCount - 1) spreads.push(displayPagesForBook(metadata, last + 1));
+  return spreads;
+}
+
 export function displayPagesForBook(metadata, pageIndex) {
   const pages = metadata && Array.isArray(metadata.pages) ? metadata.pages : [];
   const pageCount = pages.length;
@@ -203,6 +214,9 @@ export function createReceiverRuntime({ slots, canvas, overlay, setStatus }) {
   let pdfDoc = null;
   let renderTasks = [];
   let pdfjsLib = null;
+  const pageCache = new Map();
+  const pageRenders = new Map();
+  let prefetchGeneration = 0;
 
   function loadScript(src) {
     return new Promise((resolve, reject) => {
@@ -258,9 +272,9 @@ export function createReceiverRuntime({ slots, canvas, overlay, setStatus }) {
     // Cast receivers still ship an old Chromium. The worker calls
     // Array.prototype.at during startup, so polyfills must run first.
     const base = new URL('.', window.location.href);
-    const polyfillSrc = new URL('cast-polyfills.js?v=20261216j', base).href;
-    const pdfSrc = new URL('vendor/pdfjs/pdf.js?v=20261216j', base).href;
-    const workerSrc = new URL('vendor/pdfjs/pdf.worker.js?v=20261216j', base).href;
+    const polyfillSrc = new URL('cast-polyfills.js?v=20261217a', base).href;
+    const pdfSrc = new URL('vendor/pdfjs/pdf.js?v=20261217a', base).href;
+    const workerSrc = new URL('vendor/pdfjs/pdf.worker.js?v=20261217a', base).href;
     if (!window.__castPolyfills || typeof Array.prototype.at !== 'function') {
       window.__castPolyfills = false;
       await loadScript(polyfillSrc);
@@ -305,6 +319,9 @@ export function createReceiverRuntime({ slots, canvas, overlay, setStatus }) {
       lastSeq = -1;
       currentBookId = null;
       currentDisplayKey = null;
+      prefetchGeneration += 1;
+      pageCache.clear();
+      pageRenders.clear();
       for (const slot of pageSlots) {
         if (slot.overlay) slot.overlay.innerHTML = '';
       }
@@ -324,16 +341,35 @@ export function createReceiverRuntime({ slots, canvas, overlay, setStatus }) {
         pdfDoc,
         renderTasks,
         pageSlots,
+        pageCache,
+        pageRenders,
         setStatus,
         ensurePdfJs,
+        bumpPrefetch() {
+          prefetchGeneration += 1;
+          return prefetchGeneration;
+        },
+        getPrefetchGeneration() {
+          return prefetchGeneration;
+        },
         setSession(id, seq) {
           sessionId = id;
           lastSeq = seq;
         },
         setBook(id, doc) {
+          if (pdfDoc && pdfDoc !== doc && typeof pdfDoc.destroy === 'function') {
+            try {
+              pdfDoc.destroy();
+            } catch (_) {
+              /* ignore */
+            }
+          }
           currentBookId = id;
           pdfDoc = doc;
           currentDisplayKey = null;
+          prefetchGeneration += 1;
+          pageCache.clear();
+          pageRenders.clear();
         },
         setDisplayKey(key) {
           currentDisplayKey = key;
@@ -373,28 +409,134 @@ export function createReceiverRuntime({ slots, canvas, overlay, setStatus }) {
   };
 }
 
-async function renderPageIntoSlot(pdfDoc, pageIndex, slot, maxW, maxH) {
+function pageCacheKey(bookId, pageIndex, maxW, maxH) {
+  return `${bookId}:${pageIndex}:${Math.round(maxW)}x${Math.round(maxH)}`;
+}
+
+function measureSlots(slots, displayPages) {
+  const stage = slots[0]?.root?.closest('#stage') || slots[0]?.root?.parentElement;
+  const stageRect = stage ? stage.getBoundingClientRect() : { width: 1280, height: 720 };
+  const style = stage && typeof getComputedStyle === 'function' ? getComputedStyle(stage) : null;
+  const padX = style
+    ? (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0)
+    : 0;
+  const padY = style
+    ? (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0)
+    : 0;
+  const stageW = Math.max(1, (stageRect.width || 1280) - padX);
+  const stageH = Math.max(1, (stageRect.height || 720) - padY);
+  const gap = displayPages.length > 1 ? 12 : 0;
+  return {
+    slotMaxW: (stageW - gap) / displayPages.length,
+    slotMaxH: stageH,
+  };
+}
+
+async function renderPageCanvas(pdfDoc, pageIndex, maxW, maxH) {
   const page = await pdfDoc.getPage(pageIndex + 1);
   const base = page.getViewport({ scale: 1 });
   const scale = Math.min(maxW / base.width, maxH / base.height);
   const viewport = page.getViewport({ scale });
-  const canvas = slot.canvas;
+  const canvas = document.createElement('canvas');
   canvas.width = viewport.width;
   canvas.height = viewport.height;
+  const task = page.render({ canvasContext: canvas.getContext('2d'), viewport });
+  await task.promise;
+  return { canvas, viewport, task };
+}
+
+function paintCachedPage(slot, entry) {
+  const canvas = slot.canvas;
+  canvas.width = entry.canvas.width;
+  canvas.height = entry.canvas.height;
   // Keep the rendered aspect ratio. A fixed width and height plus max-width
   // was squashing landscape pages into a square and clipping teaching notes.
-  canvas.style.width = `${viewport.width}px`;
+  canvas.style.width = `${entry.viewport.width}px`;
   canvas.style.height = 'auto';
-  canvas.style.aspectRatio = `${viewport.width} / ${viewport.height}`;
+  canvas.style.aspectRatio = `${entry.viewport.width} / ${entry.viewport.height}`;
   canvas.style.maxWidth = '100%';
   canvas.style.maxHeight = '100%';
   if (slot.overlay) {
     slot.overlay.style.width = '';
     slot.overlay.style.height = '';
   }
-  const task = page.render({ canvasContext: canvas.getContext('2d'), viewport });
-  await task.promise;
-  return task;
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(entry.canvas, 0, 0);
+}
+
+async function ensureCachedPage(s, pageIndex, maxW, maxH) {
+  const key = pageCacheKey(s.getCurrentBookId(), pageIndex, maxW, maxH);
+  const cached = s.pageCache.get(key);
+  if (cached) return cached;
+  const pending = s.pageRenders.get(key);
+  if (pending) return pending;
+
+  const render = renderPageCanvas(s.getPdfDoc(), pageIndex, maxW, maxH).then(
+    (entry) => {
+      s.pageCache.set(key, entry);
+      s.pageRenders.delete(key);
+      return entry;
+    },
+    (err) => {
+      s.pageRenders.delete(key);
+      throw err;
+    },
+  );
+  s.pageRenders.set(key, render);
+  return render;
+}
+
+function rememberNearbyPages(s, metadata, displayPages) {
+  const keep = new Set(displayPages);
+  for (const spread of neighborSpreadsForBook(metadata, displayPages)) {
+    for (const pageIndex of spread) keep.add(pageIndex);
+  }
+  for (const key of [...s.pageCache.keys()]) {
+    const pageIndex = Number(String(key).split(':')[1]);
+    if (!keep.has(pageIndex)) s.pageCache.delete(key);
+  }
+}
+
+async function prefetchNeighborSpreads(s, metadata, displayPages) {
+  const generation = s.getPrefetchGeneration();
+  for (const spread of neighborSpreadsForBook(metadata, displayPages)) {
+    if (generation !== s.getPrefetchGeneration()) return;
+    const { slotMaxW, slotMaxH } = measureSlots(s.getPageSlots(), spread);
+    for (const pageIndex of spread) {
+      if (generation !== s.getPrefetchGeneration()) return;
+      try {
+        await ensureCachedPage(s, pageIndex, slotMaxW, slotMaxH);
+      } catch (_) {
+        /* A later page turn can render this page again. */
+      }
+    }
+  }
+  if (generation === s.getPrefetchGeneration()) {
+    rememberNearbyPages(s, metadata, displayPages);
+  }
+}
+
+async function ensureBookLoaded(s, data, book) {
+  let metadata = s.getMetadataCache().get(data.bookId);
+  if (!metadata) {
+    metadata = await fetch(`./${book.metadataPath}`).then((r) => r.json());
+    s.getMetadataCache().set(data.bookId, metadata);
+  }
+  if (s.getCurrentBookId() !== data.bookId) {
+    const pdfjs = await s.ensurePdfJs();
+    const doc = await pdfjs.getDocument({
+      url: `./${book.pdfPath}`,
+      disableRange: true,
+      disableStream: true,
+      disableAutoFetch: true,
+      isEvalSupported: false,
+      // Cast can expose OffscreenCanvas and still fail to turn PDF images into
+      // bitmaps, which leaves picture pages blank. Raw image data still paints.
+      isOffscreenCanvasSupported: false,
+    }).promise;
+    s.setBook(data.bookId, doc);
+  }
+  return metadata;
 }
 
 export async function applyState(runtime, data) {
@@ -417,34 +559,27 @@ export async function applyState(runtime, data) {
   const book = (s.getCatalogue().books || []).find((b) => b.id === data.bookId);
   if (!book) throw new Error('book missing from catalogue');
 
-  let metadata = s.getMetadataCache().get(data.bookId);
-  if (!metadata) {
-    metadata = await fetch(`./${book.metadataPath}`).then((r) => r.json());
-    s.getMetadataCache().set(data.bookId, metadata);
-  }
+  const metadata = await ensureBookLoaded(s, data, book);
   const displayPages = metadata
     ? displayPagesForBook(metadata, data.pageIndex)
     : normalizeDisplayPages(data);
   const displayKey = displayPages.join(',');
 
+  if (data.type === 'prefetch') {
+    const { slotMaxW, slotMaxH } = measureSlots(s.getPageSlots(), displayPages);
+    for (const pageIndex of displayPages) {
+      await ensureCachedPage(s, pageIndex, slotMaxW, slotMaxH);
+    }
+    prefetchNeighborSpreads(s, metadata, displayPages);
+    if (s.setStatus) {
+      s.setStatus(`prefetched book=${data.bookId} pages=${displayKey}`);
+    }
+    return;
+  }
+
   const pageChanged =
     s.getCurrentBookId() !== data.bookId ||
     s.getCurrentDisplayKey() !== displayKey;
-
-  if (s.getCurrentBookId() !== data.bookId) {
-    const pdfjs = await s.ensurePdfJs();
-    const doc = await pdfjs.getDocument({
-      url: `./${book.pdfPath}`,
-      disableRange: true,
-      disableStream: true,
-      disableAutoFetch: true,
-      isEvalSupported: false,
-      // Cast can expose OffscreenCanvas and still fail to turn PDF images into
-      // bitmaps, which leaves picture pages blank. Raw image data still paints.
-      isOffscreenCanvasSupported: false,
-    }).promise;
-    s.setBook(data.bookId, doc);
-  }
 
   const slots = s.getPageSlots();
   if (pageChanged) {
@@ -457,20 +592,7 @@ export async function applyState(runtime, data) {
       }
     }
 
-    const stage = slots[0]?.root?.closest('#stage') || slots[0]?.root?.parentElement;
-    const stageRect = stage ? stage.getBoundingClientRect() : { width: 1280, height: 720 };
-    const style = stage && typeof getComputedStyle === 'function' ? getComputedStyle(stage) : null;
-    const padX = style
-      ? (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0)
-      : 0;
-    const padY = style
-      ? (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0)
-      : 0;
-    const stageW = Math.max(1, (stageRect.width || 1280) - padX);
-    const stageH = Math.max(1, (stageRect.height || 720) - padY);
-    const gap = displayPages.length > 1 ? 12 : 0;
-    const slotMaxW = (stageW - gap) / displayPages.length;
-    const slotMaxH = stageH;
+    const { slotMaxW, slotMaxH } = measureSlots(slots, displayPages);
 
     const tasks = [];
     for (let i = 0; i < slots.length; i++) {
@@ -482,11 +604,15 @@ export async function applyState(runtime, data) {
       }
       slot.root.hidden = false;
       tasks.push(
-        renderPageIntoSlot(s.getPdfDoc(), displayPages[i], slot, slotMaxW, slotMaxH),
+        ensureCachedPage(s, displayPages[i], slotMaxW, slotMaxH).then((entry) => {
+          paintCachedPage(slot, entry);
+          return entry.task;
+        }),
       );
     }
     s.setRenderTasks(await Promise.all(tasks));
     s.setDisplayKey(displayKey);
+    prefetchNeighborSpreads(s, metadata, displayPages);
   }
 
   if (typeof document !== 'undefined') {
