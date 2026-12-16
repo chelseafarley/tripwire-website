@@ -57,7 +57,6 @@ html, body {
 .overlay .hl {
   position: absolute;
   background: rgba(255, 220, 0, 0.45);
-  outline: 1px solid rgba(0, 0, 0, 0.35);
 }
 
 #attribution,

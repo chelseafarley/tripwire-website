@@ -6,7 +6,7 @@
  * same-origin fixture/authorized assets are loaded.
  */
 
-import { validateStateMessage, applyState, createReceiverRuntime } from './protocol.js?v=20261216f';
+import { validateStateMessage, applyState, createReceiverRuntime } from './protocol.js?v=20261216g';
 
 const NAMESPACE = 'urn:x-cast:com.readtogether.phonics.v1';
 const statusEl = document.getElementById('status');

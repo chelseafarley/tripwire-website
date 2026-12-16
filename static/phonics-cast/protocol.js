@@ -71,6 +71,121 @@ function normalizeDisplayPages(data) {
   return [Math.trunc(data.pageIndex)];
 }
 
+function pageText(page) {
+  return (page.words || []).map((word) => word.text || '').join(' ');
+}
+
+function isCopyrightPage(joined) {
+  return (
+    joined.includes('whānau notes') ||
+    joined.includes('whanau notes') ||
+    joined.includes('copyright crown') ||
+    joined.includes('all rights reserved') ||
+    (joined.includes('published') && joined.includes('ministry of education'))
+  );
+}
+
+function isTitlePage(page, joined, wordCount) {
+  if (wordCount > 40) return false;
+  if (joined.includes('illustrated')) return true;
+  if (!joined.includes(' by ')) return false;
+  return joined.includes('ministry of education') || page.pageIndex <= 2;
+}
+
+function isTeachingPage(joined) {
+  const markers = [
+    'teaching notes',
+    'focus points',
+    'focus point',
+    'before reading',
+    'during reading',
+    'discussion questions',
+    'story retell',
+    'phonological awareness',
+    'regular words for sounding out',
+    'high utility non-decodable',
+    'use previously learned letters',
+  ];
+  return markers.some((marker) => joined.includes(marker));
+}
+
+function isBackCover(page, joined, pageCount) {
+  if (page.pageIndex !== pageCount - 1 || pageCount < 4) return false;
+  return (
+    joined.includes('focus sounds') ||
+    joined.includes('focus ') ||
+    joined.includes('isbn') ||
+    joined.includes('this book introduces')
+  );
+}
+
+function pageShowsAlone(page, pageCount) {
+  const words = page.words || [];
+  const joined = pageText(page).toLowerCase();
+  if (isCopyrightPage(joined)) return true;
+  if (page.pageIndex === 0) return true;
+  if (isTitlePage(page, joined, words.length)) return true;
+  if (isTeachingPage(joined)) return true;
+  if (isBackCover(page, joined, pageCount)) return true;
+  return false;
+}
+
+function bookUsesSpreads(pages) {
+  if (!pages || pages.length < 4) return false;
+  const aspects = pages
+    .map((page) => page.width / page.height)
+    .sort((a, b) => a - b);
+  const median = aspects[Math.floor(aspects.length / 2)];
+  if (median >= 1.15) return false;
+  const mid = pages.slice(2, pages.length > 4 ? pages.length - 2 : pages.length);
+  if (!mid.length) return false;
+  const low = mid.filter((page) => (page.words || []).length <= 2).length;
+  return low / mid.length >= 0.35;
+}
+
+export function displayPagesForBook(metadata, pageIndex) {
+  const pages = metadata && Array.isArray(metadata.pages) ? metadata.pages : [];
+  const pageCount = pages.length;
+  const index = Math.max(0, Math.min(pageCount - 1, Math.trunc(pageIndex)));
+  if (!bookUsesSpreads(pages) || pageShowsAlone(pages[index], pageCount)) {
+    return [index];
+  }
+  let start = index;
+  while (start > 0 && !pageShowsAlone(pages[start - 1], pageCount)) start -= 1;
+  let end = index;
+  while (end + 1 < pageCount && !pageShowsAlone(pages[end + 1], pageCount)) end += 1;
+  const left = start + Math.floor((index - start) / 2) * 2;
+  const right = left + 1;
+  if (right > end) return [left];
+  return [left, right];
+}
+
+function sameHighlightLine(a, b) {
+  const overlap = Math.min(a[3], b[3]) - Math.max(a[1], b[1]);
+  const minHeight = Math.min(a[3] - a[1], b[3] - b[1]);
+  return minHeight > 0 && overlap >= minHeight * 0.5;
+}
+
+export function mergeHighlightRects(rects) {
+  const sorted = (rects || [])
+    .map((rect) => [Number(rect[0]), Number(rect[1]), Number(rect[2]), Number(rect[3])])
+    .filter((rect) => rect.every((value) => Number.isFinite(value)))
+    .sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+  const merged = [];
+  for (const rect of sorted) {
+    const prev = merged.length ? merged[merged.length - 1] : null;
+    if (prev && sameHighlightLine(prev, rect) && rect[0] <= prev[2] + 0.012) {
+      prev[0] = Math.min(prev[0], rect[0]);
+      prev[1] = Math.min(prev[1], rect[1]);
+      prev[2] = Math.max(prev[2], rect[2]);
+      prev[3] = Math.max(prev[3], rect[3]);
+    } else {
+      merged.push(rect.slice());
+    }
+  }
+  return merged;
+}
+
 export function createReceiverRuntime({ slots, canvas, overlay, setStatus }) {
   // Back-compat: single canvas/overlay from older harnesses.
   const pageSlots =
@@ -143,9 +258,9 @@ export function createReceiverRuntime({ slots, canvas, overlay, setStatus }) {
     // Cast receivers still ship an old Chromium. The worker calls
     // Array.prototype.at during startup, so polyfills must run first.
     const base = new URL('.', window.location.href);
-    const polyfillSrc = new URL('cast-polyfills.js?v=20261216f', base).href;
-    const pdfSrc = new URL('vendor/pdfjs/pdf.js?v=20261216f', base).href;
-    const workerSrc = new URL('vendor/pdfjs/pdf.worker.js?v=20261216f', base).href;
+    const polyfillSrc = new URL('cast-polyfills.js?v=20261216g', base).href;
+    const pdfSrc = new URL('vendor/pdfjs/pdf.js?v=20261216g', base).href;
+    const workerSrc = new URL('vendor/pdfjs/pdf.worker.js?v=20261216g', base).href;
     if (!window.__castPolyfills || typeof Array.prototype.at !== 'function') {
       window.__castPolyfills = false;
       await loadScript(polyfillSrc);
@@ -297,7 +412,14 @@ export async function applyState(runtime, data) {
   const book = (s.getCatalogue().books || []).find((b) => b.id === data.bookId);
   if (!book) throw new Error('book missing from catalogue');
 
-  const displayPages = normalizeDisplayPages(data);
+  let metadata = s.getMetadataCache().get(data.bookId);
+  if (!metadata) {
+    metadata = await fetch(`./${book.metadataPath}`).then((r) => r.json());
+    s.getMetadataCache().set(data.bookId, metadata);
+  }
+  const displayPages = metadata
+    ? displayPagesForBook(metadata, data.pageIndex)
+    : normalizeDisplayPages(data);
   const displayKey = displayPages.join(',');
 
   const pageChanged =
@@ -366,12 +488,6 @@ export async function applyState(runtime, data) {
     if (spread) spread.hidden = false;
   }
 
-  let metadata = s.getMetadataCache().get(data.bookId);
-  if (!metadata) {
-    metadata = await fetch(`./${book.metadataPath}`).then((r) => r.json());
-    s.getMetadataCache().set(data.bookId, metadata);
-  }
-
   for (const slot of slots) {
     if (slot.overlay) slot.overlay.innerHTML = '';
   }
@@ -385,18 +501,20 @@ export async function applyState(runtime, data) {
       const word = pageMeta.words[data.selection.wordIndex];
       if (word) {
         const { start, end } = data.selection;
+        const rects = [];
         for (let i = start; i < end; i++) {
           const g = word.graphemes[i];
           if (!g) continue;
-          for (const r of g.rects) {
-            const div = document.createElement('div');
-            div.className = 'hl';
-            div.style.left = `${r[0] * 100}%`;
-            div.style.top = `${r[1] * 100}%`;
-            div.style.width = `${(r[2] - r[0]) * 100}%`;
-            div.style.height = `${(r[3] - r[1]) * 100}%`;
-            slot.overlay.appendChild(div);
-          }
+          for (const r of g.rects) rects.push(r);
+        }
+        for (const r of mergeHighlightRects(rects)) {
+          const div = document.createElement('div');
+          div.className = 'hl';
+          div.style.left = `${r[0] * 100}%`;
+          div.style.top = `${r[1] * 100}%`;
+          div.style.width = `${(r[2] - r[0]) * 100}%`;
+          div.style.height = `${(r[3] - r[1]) * 100}%`;
+          slot.overlay.appendChild(div);
         }
       }
     }
