@@ -94,8 +94,22 @@ export function createReceiverRuntime({ slots, canvas, overlay, setStatus }) {
     if (typeof window === 'undefined') {
       throw new Error('PDF.js requires a browser');
     }
-    pdfjsLib = await import('./vendor/pdfjs/pdf.mjs');
-    pdfjsLib.GlobalWorkerOptions.workerSrc = './vendor/pdfjs/pdf.worker.mjs';
+    // Cast receivers still ship Chromium 92, which cannot parse PDF.js 4.x.
+    if (!window.pdfjsLib) {
+      await new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = './vendor/pdfjs/pdf.js?v=3.11.174';
+        script.onload = resolve;
+        script.onerror = () => reject(new Error('Failed to load PDF.js'));
+        document.head.appendChild(script);
+      });
+    }
+    pdfjsLib = window.pdfjsLib;
+    if (!pdfjsLib) {
+      throw new Error('PDF.js failed to initialize');
+    }
+    pdfjsLib.GlobalWorkerOptions.workerSrc =
+      './vendor/pdfjs/pdf.worker.js?v=3.11.174';
     return pdfjsLib;
   }
 
