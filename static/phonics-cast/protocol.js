@@ -10,6 +10,15 @@ export function validateStateMessage(data, approvedBookIds) {
   if (data.v !== 1) {
     return { ok: false, code: 'BAD_VERSION', message: 'unsupported v' };
   }
+  if (data.type === 'idle') {
+    if (typeof data.sessionId !== 'string' || !data.sessionId) {
+      return { ok: false, code: 'BAD_SESSION', message: 'sessionId required' };
+    }
+    if (typeof data.seq !== 'number' || !Number.isFinite(data.seq)) {
+      return { ok: false, code: 'BAD_SEQ', message: 'seq required' };
+    }
+    return { ok: true };
+  }
   if (data.type !== 'state') {
     return { ok: false, code: 'BAD_TYPE', message: 'expected state' };
   }
@@ -212,6 +221,11 @@ export async function applyState(runtime, data) {
   }
   s.setSession(data.sessionId, data.seq);
 
+  if (data.type === 'idle' || data.mode === 'library') {
+    showLibraryPrompt(s);
+    return;
+  }
+
   const book = (s.getCatalogue().books || []).find((b) => b.id === data.bookId);
   if (!book) throw new Error('book missing from catalogue');
 
@@ -221,6 +235,13 @@ export async function applyState(runtime, data) {
   const pageChanged =
     s.getCurrentBookId() !== data.bookId ||
     s.getCurrentDisplayKey() !== displayKey;
+
+  if (typeof document !== 'undefined') {
+    const prompt = document.getElementById('library-prompt');
+    if (prompt) prompt.hidden = true;
+    const spread = document.getElementById('spread');
+    if (spread) spread.hidden = false;
+  }
 
   if (s.getCurrentBookId() !== data.bookId) {
     const pdfjs = await s.ensurePdfJs();
@@ -304,4 +325,37 @@ export async function applyState(runtime, data) {
       `book=${data.bookId} pages=${displayKey} focus=${data.pageIndex} seq=${data.seq}`,
     );
   }
+}
+
+function showLibraryPrompt(s) {
+  const slots = s.getPageSlots();
+  for (const slot of slots) {
+    if (slot.overlay) slot.overlay.innerHTML = '';
+    if (slot.canvas) {
+      const ctx = slot.canvas.getContext('2d');
+      slot.canvas.width = 2;
+      slot.canvas.height = 2;
+      ctx && ctx.clearRect(0, 0, 2, 2);
+    }
+    if (slot.root && slot.root.dataset && slot.root.dataset.slot === '1') {
+      slot.root.hidden = true;
+    } else if (slot.root) {
+      slot.root.hidden = false;
+    }
+  }
+  if (typeof document !== 'undefined') {
+    let prompt = document.getElementById('library-prompt');
+    if (!prompt) {
+      prompt = document.createElement('div');
+      prompt.id = 'library-prompt';
+      const stage = document.getElementById('stage') || document.body;
+      stage.appendChild(prompt);
+    }
+    prompt.hidden = false;
+    prompt.innerHTML =
+      '<h1>Select a book</h1><p>Choose a Ready to Read Phonics Plus book in the Read Together app on your phone.</p>';
+    const spread = document.getElementById('spread');
+    if (spread) spread.hidden = true;
+  }
+  if (s.setStatus) s.setStatus('Waiting for a book selection');
 }
