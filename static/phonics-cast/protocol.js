@@ -89,27 +89,40 @@ export function createReceiverRuntime({ slots, canvas, overlay, setStatus }) {
   let renderTasks = [];
   let pdfjsLib = null;
 
+  function loadScript(src) {
+    return new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = src;
+      script.onload = resolve;
+      script.onerror = () => reject(new Error(`Failed to load ${src}`));
+      document.head.appendChild(script);
+    });
+  }
+
   async function ensurePdfJs() {
     if (pdfjsLib) return pdfjsLib;
     if (typeof window === 'undefined') {
       throw new Error('PDF.js requires a browser');
     }
     // Cast receivers still ship Chromium 92, which cannot parse PDF.js 4.x.
+    // Workers are unreliable on Cast, so load the worker on the main thread.
+    const base = new URL('.', window.location.href);
+    const pdfSrc = new URL('vendor/pdfjs/pdf.js?v=3.11.174c', base).href;
+    const workerSrc = new URL('vendor/pdfjs/pdf.worker.js?v=3.11.174c', base).href;
     if (!window.pdfjsLib) {
-      await new Promise((resolve, reject) => {
-        const script = document.createElement('script');
-        script.src = './vendor/pdfjs/pdf.js?v=3.11.174';
-        script.onload = resolve;
-        script.onerror = () => reject(new Error('Failed to load PDF.js'));
-        document.head.appendChild(script);
-      });
+      await loadScript(pdfSrc);
     }
     pdfjsLib = window.pdfjsLib;
     if (!pdfjsLib) {
       throw new Error('PDF.js failed to initialize');
     }
-    pdfjsLib.GlobalWorkerOptions.workerSrc =
-      './vendor/pdfjs/pdf.worker.js?v=3.11.174';
+    if (!window.pdfjsWorker || !window.pdfjsWorker.WorkerMessageHandler) {
+      await loadScript(workerSrc);
+    }
+    if (!window.pdfjsWorker || !window.pdfjsWorker.WorkerMessageHandler) {
+      throw new Error('PDF.js worker failed to initialize');
+    }
+    pdfjsLib.GlobalWorkerOptions.workerSrc = workerSrc;
     return pdfjsLib;
   }
 
