@@ -103,17 +103,53 @@ export function createReceiverRuntime({ slots, canvas, overlay, setStatus }) {
     return !!(window.pdfjsWorker && window.pdfjsWorker.WorkerMessageHandler);
   }
 
+  function recentScriptErrors() {
+    const errors = window.__castScriptErrors;
+    if (!Array.isArray(errors) || !errors.length) return '';
+    return errors.slice(-3).join(' | ');
+  }
+
+  function workerFailureMessage() {
+    const errors = recentScriptErrors();
+    return errors
+      ? `PDF.js worker failed to initialize: ${errors}`
+      : 'PDF.js worker failed to initialize';
+  }
+
+  async function loadWorker(workerSrc) {
+    try {
+      await loadScript(workerSrc);
+    } catch (err) {
+      window.__castScriptErrors = window.__castScriptErrors || [];
+      window.__castScriptErrors.push(String(err && err.message ? err.message : err));
+    }
+    if (workerReady()) return;
+    // The first tag may have run before polyfills, or thrown during startup.
+    // Inserting the script again re-executes it with the polyfills in place.
+    const retrySrc = workerSrc + (workerSrc.includes('?') ? '&' : '?') + 'retry=1';
+    try {
+      await loadScript(retrySrc);
+    } catch (err) {
+      window.__castScriptErrors = window.__castScriptErrors || [];
+      window.__castScriptErrors.push(String(err && err.message ? err.message : err));
+    }
+  }
+
   async function ensurePdfJs() {
-    if (pdfjsLib) return pdfjsLib;
+    if (pdfjsLib && workerReady()) return pdfjsLib;
     if (typeof window === 'undefined') {
       throw new Error('PDF.js requires a browser');
     }
-    // Cast receivers still ship Chromium 92, which cannot parse PDF.js 4.x.
-    // Load both PDF.js files as classic scripts in index.html, then fall back
-    // to a dynamic load if the TV skipped them.
+    // Cast receivers still ship an old Chromium. The worker calls
+    // Array.prototype.at during startup, so polyfills must run first.
     const base = new URL('.', window.location.href);
-    const pdfSrc = new URL('vendor/pdfjs/pdf.js?v=20261216e', base).href;
-    const workerSrc = new URL('vendor/pdfjs/pdf.worker.js?v=20261216e', base).href;
+    const polyfillSrc = new URL('cast-polyfills.js?v=20261216f', base).href;
+    const pdfSrc = new URL('vendor/pdfjs/pdf.js?v=20261216f', base).href;
+    const workerSrc = new URL('vendor/pdfjs/pdf.worker.js?v=20261216f', base).href;
+    if (!window.__castPolyfills || typeof Array.prototype.at !== 'function') {
+      window.__castPolyfills = false;
+      await loadScript(polyfillSrc);
+    }
     if (!window.pdfjsLib) {
       await loadScript(pdfSrc);
     }
@@ -122,18 +158,10 @@ export function createReceiverRuntime({ slots, canvas, overlay, setStatus }) {
       throw new Error('PDF.js failed to initialize');
     }
     if (!workerReady()) {
-      await loadScript(workerSrc);
+      await loadWorker(workerSrc);
     }
     if (!workerReady()) {
-      let detail = 'worker global missing';
-      try {
-        const res = await fetch(workerSrc);
-        const text = await res.text();
-        detail = `http ${res.status}, ${text.length} bytes, starts ${JSON.stringify(text.slice(0, 32))}`;
-      } catch (err) {
-        detail = `fetch failed: ${err && err.message ? err.message : err}`;
-      }
-      throw new Error(`PDF.js worker failed to initialize (${detail})`);
+      throw new Error(workerFailureMessage());
     }
     pdfjsLib.GlobalWorkerOptions.workerSrc = workerSrc;
     return pdfjsLib;
