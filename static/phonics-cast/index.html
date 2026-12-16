@@ -5,15 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Read Together Receiver</title>
   <script src="//www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=20261216b" />
 </head>
 <body>
   <div id="stage">
-    <div id="library-prompt" hidden>
+    <div id="library-prompt">
       <h1>Select a book</h1>
       <p>Choose a Ready to Read Phonics Plus book in the Read Together app on your phone.</p>
     </div>
-    <div id="spread">
+    <div id="spread" hidden>
       <div class="page-slot" data-slot="0">
         <canvas class="pdf-canvas"></canvas>
         <div class="overlay" aria-hidden="true"></div>
@@ -24,8 +24,8 @@
       </div>
     </div>
   </div>
-  <div id="attribution">Ready to Read Phonics Plus · Independent Read Together receiver · Not Ministry-endorsed</div>
-  <div id="status">Waiting for sender…</div>
-  <script type="module" src="receiver.js"></script>
+  <div id="attribution" hidden>Ready to Read Phonics Plus</div>
+  <div id="status" hidden>Waiting for sender…</div>
+  <script type="module" src="receiver.js?v=20261216b"></script>
 </body>
 </html>

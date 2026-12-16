@@ -236,16 +236,15 @@ export async function applyState(runtime, data) {
     s.getCurrentBookId() !== data.bookId ||
     s.getCurrentDisplayKey() !== displayKey;
 
-  if (typeof document !== 'undefined') {
-    const prompt = document.getElementById('library-prompt');
-    if (prompt) prompt.hidden = true;
-    const spread = document.getElementById('spread');
-    if (spread) spread.hidden = false;
-  }
-
   if (s.getCurrentBookId() !== data.bookId) {
     const pdfjs = await s.ensurePdfJs();
-    const doc = await pdfjs.getDocument({ url: `./${book.pdfPath}` }).promise;
+    const doc = await pdfjs.getDocument({
+      url: `./${book.pdfPath}`,
+      disableRange: true,
+      disableStream: true,
+      disableAutoFetch: true,
+      isEvalSupported: false,
+    }).promise;
     s.setBook(data.bookId, doc);
   }
 
@@ -261,8 +260,16 @@ export async function applyState(runtime, data) {
     }
 
     const stage = slots[0]?.root?.closest('#stage') || slots[0]?.root?.parentElement;
-    const stageW = stage ? stage.clientWidth : 1280;
-    const stageH = stage ? stage.clientHeight : 720;
+    const stageRect = stage ? stage.getBoundingClientRect() : { width: 1280, height: 720 };
+    const style = stage && typeof getComputedStyle === 'function' ? getComputedStyle(stage) : null;
+    const padX = style
+      ? (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0)
+      : 0;
+    const padY = style
+      ? (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0)
+      : 0;
+    const stageW = Math.max(1, (stageRect.width || 1280) - padX);
+    const stageH = Math.max(1, (stageRect.height || 720) - padY);
     const gap = displayPages.length > 1 ? 12 : 0;
     const slotMaxW = (stageW - gap) / displayPages.length;
     const slotMaxH = stageH;
@@ -282,6 +289,13 @@ export async function applyState(runtime, data) {
     }
     s.setRenderTasks(await Promise.all(tasks));
     s.setDisplayKey(displayKey);
+  }
+
+  if (typeof document !== 'undefined') {
+    const prompt = document.getElementById('library-prompt');
+    if (prompt) prompt.hidden = true;
+    const spread = document.getElementById('spread');
+    if (spread) spread.hidden = false;
   }
 
   let metadata = s.getMetadataCache().get(data.bookId);
