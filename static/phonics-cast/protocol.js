@@ -99,16 +99,21 @@ export function createReceiverRuntime({ slots, canvas, overlay, setStatus }) {
     });
   }
 
+  function workerReady() {
+    return !!(window.pdfjsWorker && window.pdfjsWorker.WorkerMessageHandler);
+  }
+
   async function ensurePdfJs() {
     if (pdfjsLib) return pdfjsLib;
     if (typeof window === 'undefined') {
       throw new Error('PDF.js requires a browser');
     }
     // Cast receivers still ship Chromium 92, which cannot parse PDF.js 4.x.
-    // Workers are unreliable on Cast, so load the worker on the main thread.
+    // Load both PDF.js files as classic scripts in index.html, then fall back
+    // to a dynamic load if the TV skipped them.
     const base = new URL('.', window.location.href);
-    const pdfSrc = new URL('vendor/pdfjs/pdf.js?v=3.11.174c', base).href;
-    const workerSrc = new URL('vendor/pdfjs/pdf.worker.js?v=3.11.174c', base).href;
+    const pdfSrc = new URL('vendor/pdfjs/pdf.js?v=20261216e', base).href;
+    const workerSrc = new URL('vendor/pdfjs/pdf.worker.js?v=20261216e', base).href;
     if (!window.pdfjsLib) {
       await loadScript(pdfSrc);
     }
@@ -116,11 +121,19 @@ export function createReceiverRuntime({ slots, canvas, overlay, setStatus }) {
     if (!pdfjsLib) {
       throw new Error('PDF.js failed to initialize');
     }
-    if (!window.pdfjsWorker || !window.pdfjsWorker.WorkerMessageHandler) {
+    if (!workerReady()) {
       await loadScript(workerSrc);
     }
-    if (!window.pdfjsWorker || !window.pdfjsWorker.WorkerMessageHandler) {
-      throw new Error('PDF.js worker failed to initialize');
+    if (!workerReady()) {
+      let detail = 'worker global missing';
+      try {
+        const res = await fetch(workerSrc);
+        const text = await res.text();
+        detail = `http ${res.status}, ${text.length} bytes, starts ${JSON.stringify(text.slice(0, 32))}`;
+      } catch (err) {
+        detail = `fetch failed: ${err && err.message ? err.message : err}`;
+      }
+      throw new Error(`PDF.js worker failed to initialize (${detail})`);
     }
     pdfjsLib.GlobalWorkerOptions.workerSrc = workerSrc;
     return pdfjsLib;
