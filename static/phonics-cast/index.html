@@ -9,8 +9,16 @@
 </head>
 <body>
   <div id="stage">
-    <canvas id="pdf-canvas"></canvas>
-    <div id="overlay" aria-hidden="true"></div>
+    <div id="spread">
+      <div class="page-slot" data-slot="0">
+        <canvas class="pdf-canvas"></canvas>
+        <div class="overlay" aria-hidden="true"></div>
+      </div>
+      <div class="page-slot" data-slot="1" hidden>
+        <canvas class="pdf-canvas"></canvas>
+        <div class="overlay" aria-hidden="true"></div>
+      </div>
+    </div>
   </div>
   <div id="attribution">Ready to Read Phonics Plus · Independent Read Together receiver · Not Ministry-endorsed</div>
   <div id="status">Waiting for sender…</div>

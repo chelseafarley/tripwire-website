@@ -25,6 +25,17 @@ export function validateStateMessage(data, approvedBookIds) {
   if (typeof data.pageIndex !== 'number' || data.pageIndex < 0) {
     return { ok: false, code: 'BAD_PAGE', message: 'pageIndex invalid' };
   }
+  if (data.displayPageIndexes != null) {
+    const pages = data.displayPageIndexes;
+    if (!Array.isArray(pages) || pages.length < 1 || pages.length > 2) {
+      return { ok: false, code: 'BAD_DISPLAY_PAGES', message: 'displayPageIndexes invalid' };
+    }
+    for (const p of pages) {
+      if (typeof p !== 'number' || p < 0 || !Number.isFinite(p)) {
+        return { ok: false, code: 'BAD_DISPLAY_PAGES', message: 'displayPageIndexes invalid' };
+      }
+    }
+  }
   if (data.selection != null) {
     const s = data.selection;
     if (
@@ -44,15 +55,29 @@ export function validateStateMessage(data, approvedBookIds) {
   return { ok: true };
 }
 
-export function createReceiverRuntime({ canvas, overlay, setStatus }) {
+function normalizeDisplayPages(data) {
+  if (Array.isArray(data.displayPageIndexes) && data.displayPageIndexes.length) {
+    return data.displayPageIndexes.map((n) => Math.trunc(n));
+  }
+  return [Math.trunc(data.pageIndex)];
+}
+
+export function createReceiverRuntime({ slots, canvas, overlay, setStatus }) {
+  // Back-compat: single canvas/overlay from older harnesses.
+  const pageSlots =
+    slots ||
+    (canvas
+      ? [{ root: canvas.parentElement, canvas, overlay }]
+      : []);
+
   let catalogue = null;
   let metadataCache = new Map();
   let sessionId = null;
   let lastSeq = -1;
   let currentBookId = null;
-  let currentPageIndex = null;
+  let currentDisplayKey = null;
   let pdfDoc = null;
-  let renderTask = null;
+  let renderTasks = [];
   let pdfjsLib = null;
 
   async function ensurePdfJs() {
@@ -87,14 +112,15 @@ export function createReceiverRuntime({ canvas, overlay, setStatus }) {
       sessionId = null;
       lastSeq = -1;
       currentBookId = null;
-      currentPageIndex = null;
-      if (overlay) overlay.innerHTML = '';
+      currentDisplayKey = null;
+      for (const slot of pageSlots) {
+        if (slot.overlay) slot.overlay.innerHTML = '';
+      }
       if (setStatus) setStatus('Session cleared');
     },
     async apply(data) {
       return applyState(this, data);
     },
-    // Internal fields accessed by applyState
     get _state() {
       return {
         catalogue,
@@ -102,11 +128,10 @@ export function createReceiverRuntime({ canvas, overlay, setStatus }) {
         sessionId,
         lastSeq,
         currentBookId,
-        currentPageIndex,
+        currentDisplayKey,
         pdfDoc,
-        renderTask,
-        canvas,
-        overlay,
+        renderTasks,
+        pageSlots,
         setStatus,
         ensurePdfJs,
         setSession(id, seq) {
@@ -116,16 +141,16 @@ export function createReceiverRuntime({ canvas, overlay, setStatus }) {
         setBook(id, doc) {
           currentBookId = id;
           pdfDoc = doc;
-          currentPageIndex = null;
+          currentDisplayKey = null;
         },
-        setPage(index) {
-          currentPageIndex = index;
+        setDisplayKey(key) {
+          currentDisplayKey = key;
         },
-        setRenderTask(task) {
-          renderTask = task;
+        setRenderTasks(tasks) {
+          renderTasks = tasks;
         },
-        getRenderTask() {
-          return renderTask;
+        getRenderTasks() {
+          return renderTasks;
         },
         getPdfDoc() {
           return pdfDoc;
@@ -133,8 +158,8 @@ export function createReceiverRuntime({ canvas, overlay, setStatus }) {
         getCurrentBookId() {
           return currentBookId;
         },
-        getCurrentPageIndex() {
-          return currentPageIndex;
+        getCurrentDisplayKey() {
+          return currentDisplayKey;
         },
         getLastSeq() {
           return lastSeq;
@@ -148,21 +173,41 @@ export function createReceiverRuntime({ canvas, overlay, setStatus }) {
         getMetadataCache() {
           return metadataCache;
         },
+        getPageSlots() {
+          return pageSlots;
+        },
       };
     },
   };
+}
+
+async function renderPageIntoSlot(pdfDoc, pageIndex, slot, maxW, maxH) {
+  const page = await pdfDoc.getPage(pageIndex + 1);
+  const base = page.getViewport({ scale: 1 });
+  const scale = Math.min(maxW / base.width, maxH / base.height);
+  const viewport = page.getViewport({ scale });
+  const canvas = slot.canvas;
+  canvas.width = viewport.width;
+  canvas.height = viewport.height;
+  canvas.style.width = `${viewport.width}px`;
+  canvas.style.height = `${viewport.height}px`;
+  if (slot.overlay) {
+    slot.overlay.style.width = `${viewport.width}px`;
+    slot.overlay.style.height = `${viewport.height}px`;
+  }
+  const task = page.render({ canvasContext: canvas.getContext('2d'), viewport });
+  await task.promise;
+  return task;
 }
 
 export async function applyState(runtime, data) {
   const s = runtime._state;
   if (s.getSessionId() && data.sessionId === s.getSessionId()) {
     if (data.seq <= s.getLastSeq()) {
-      // Stale sequence for current session — ignore without error.
       if (s.setStatus) s.setStatus(`Ignored stale seq ${data.seq}`);
       return;
     }
   } else {
-    // New session
     s.setSession(data.sessionId, -1);
   }
   s.setSession(data.sessionId, data.seq);
@@ -170,9 +215,12 @@ export async function applyState(runtime, data) {
   const book = (s.getCatalogue().books || []).find((b) => b.id === data.bookId);
   if (!book) throw new Error('book missing from catalogue');
 
+  const displayPages = normalizeDisplayPages(data);
+  const displayKey = displayPages.join(',');
+
   const pageChanged =
     s.getCurrentBookId() !== data.bookId ||
-    s.getCurrentPageIndex() !== data.pageIndex;
+    s.getCurrentDisplayKey() !== displayKey;
 
   if (s.getCurrentBookId() !== data.bookId) {
     const pdfjs = await s.ensurePdfJs();
@@ -180,67 +228,80 @@ export async function applyState(runtime, data) {
     s.setBook(data.bookId, doc);
   }
 
+  const slots = s.getPageSlots();
   if (pageChanged) {
-    const pdfDoc = s.getPdfDoc();
-    const page = await pdfDoc.getPage(data.pageIndex + 1);
-    const base = page.getViewport({ scale: 1 });
-    const stage = s.canvas.parentElement;
-    const maxW = stage ? stage.clientWidth : 1280;
-    const maxH = stage ? stage.clientHeight : 720;
-    const scale = Math.min(maxW / base.width, maxH / base.height);
-    const viewport = page.getViewport({ scale });
-    s.canvas.width = viewport.width;
-    s.canvas.height = viewport.height;
-    s.canvas.style.width = `${viewport.width}px`;
-    s.canvas.style.height = `${viewport.height}px`;
-    s.overlay.style.width = `${viewport.width}px`;
-    s.overlay.style.height = `${viewport.height}px`;
-    // Center overlay over canvas
-    s.overlay.style.position = 'absolute';
-    const prev = s.getRenderTask();
-    if (prev) {
+    const prevTasks = s.getRenderTasks();
+    for (const task of prevTasks) {
       try {
-        prev.cancel();
+        task.cancel();
       } catch (_) {
         /* ignore */
       }
     }
-    const task = page.render({ canvasContext: s.canvas.getContext('2d'), viewport });
-    s.setRenderTask(task);
-    await task.promise;
-    s.setPage(data.pageIndex);
+
+    const stage = slots[0]?.root?.closest('#stage') || slots[0]?.root?.parentElement;
+    const stageW = stage ? stage.clientWidth : 1280;
+    const stageH = stage ? stage.clientHeight : 720;
+    const gap = displayPages.length > 1 ? 12 : 0;
+    const slotMaxW = (stageW - gap) / displayPages.length;
+    const slotMaxH = stageH;
+
+    const tasks = [];
+    for (let i = 0; i < slots.length; i++) {
+      const slot = slots[i];
+      if (i >= displayPages.length) {
+        slot.root.hidden = true;
+        if (slot.overlay) slot.overlay.innerHTML = '';
+        continue;
+      }
+      slot.root.hidden = false;
+      tasks.push(
+        renderPageIntoSlot(s.getPdfDoc(), displayPages[i], slot, slotMaxW, slotMaxH),
+      );
+    }
+    s.setRenderTasks(await Promise.all(tasks));
+    s.setDisplayKey(displayKey);
   }
 
-  // Overlay update (selection-only safe)
   let metadata = s.getMetadataCache().get(data.bookId);
   if (!metadata) {
     metadata = await fetch(`./${book.metadataPath}`).then((r) => r.json());
     s.getMetadataCache().set(data.bookId, metadata);
   }
-  const pageMeta = metadata.pages[data.pageIndex];
-  s.overlay.innerHTML = '';
-  if (data.selection && pageMeta) {
-    const word = pageMeta.words[data.selection.wordIndex];
-    if (word) {
-      const { start, end } = data.selection;
-      for (let i = start; i < end; i++) {
-        const g = word.graphemes[i];
-        if (!g) continue;
-        for (const r of g.rects) {
-          const div = document.createElement('div');
-          div.className = 'hl';
-          div.style.left = `${r[0] * 100}%`;
-          div.style.top = `${r[1] * 100}%`;
-          div.style.width = `${(r[2] - r[0]) * 100}%`;
-          div.style.height = `${(r[3] - r[1]) * 100}%`;
-          s.overlay.appendChild(div);
+
+  for (const slot of slots) {
+    if (slot.overlay) slot.overlay.innerHTML = '';
+  }
+
+  if (data.selection && metadata) {
+    const focusIndex = Math.trunc(data.pageIndex);
+    const focusSlotPos = displayPages.indexOf(focusIndex);
+    const pageMeta = metadata.pages[focusIndex];
+    const slot = focusSlotPos >= 0 ? slots[focusSlotPos] : null;
+    if (pageMeta && slot?.overlay) {
+      const word = pageMeta.words[data.selection.wordIndex];
+      if (word) {
+        const { start, end } = data.selection;
+        for (let i = start; i < end; i++) {
+          const g = word.graphemes[i];
+          if (!g) continue;
+          for (const r of g.rects) {
+            const div = document.createElement('div');
+            div.className = 'hl';
+            div.style.left = `${r[0] * 100}%`;
+            div.style.top = `${r[1] * 100}%`;
+            div.style.width = `${(r[2] - r[0]) * 100}%`;
+            div.style.height = `${(r[3] - r[1]) * 100}%`;
+            slot.overlay.appendChild(div);
+          }
         }
       }
     }
   }
+
   if (s.setStatus) {
     s.setStatus(
-      `book=${data.bookId} page=${data.pageIndex} seq=${data.seq}`,
+      `book=${data.bookId} pages=${displayKey} focus=${data.pageIndex} seq=${data.seq}`,
     );
   }
 }

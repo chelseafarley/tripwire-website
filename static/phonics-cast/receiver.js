@@ -10,12 +10,14 @@ import { validateStateMessage, applyState, createReceiverRuntime } from './proto
 
 const NAMESPACE = 'urn:x-cast:com.readtogether.phonics.v1';
 const statusEl = document.getElementById('status');
-const canvas = document.getElementById('pdf-canvas');
-const overlay = document.getElementById('overlay');
+const slots = [...document.querySelectorAll('.page-slot')].map((slot) => ({
+  root: slot,
+  canvas: slot.querySelector('.pdf-canvas'),
+  overlay: slot.querySelector('.overlay'),
+}));
 
 const runtime = createReceiverRuntime({
-  canvas,
-  overlay,
+  slots,
   setStatus: (t) => {
     statusEl.textContent = t;
   },
