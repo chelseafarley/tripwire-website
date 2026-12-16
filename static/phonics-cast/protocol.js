@@ -258,9 +258,9 @@ export function createReceiverRuntime({ slots, canvas, overlay, setStatus }) {
     // Cast receivers still ship an old Chromium. The worker calls
     // Array.prototype.at during startup, so polyfills must run first.
     const base = new URL('.', window.location.href);
-    const polyfillSrc = new URL('cast-polyfills.js?v=20261216g', base).href;
-    const pdfSrc = new URL('vendor/pdfjs/pdf.js?v=20261216g', base).href;
-    const workerSrc = new URL('vendor/pdfjs/pdf.worker.js?v=20261216g', base).href;
+    const polyfillSrc = new URL('cast-polyfills.js?v=20261216h', base).href;
+    const pdfSrc = new URL('vendor/pdfjs/pdf.js?v=20261216h', base).href;
+    const workerSrc = new URL('vendor/pdfjs/pdf.worker.js?v=20261216h', base).href;
     if (!window.__castPolyfills || typeof Array.prototype.at !== 'function') {
       window.__castPolyfills = false;
       await loadScript(polyfillSrc);
@@ -485,7 +485,10 @@ export async function applyState(runtime, data) {
     const prompt = document.getElementById('library-prompt');
     if (prompt) prompt.hidden = true;
     const spread = document.getElementById('spread');
-    if (spread) spread.hidden = false;
+    if (spread) {
+      spread.hidden = false;
+      spread.classList.toggle('single-page', displayPages.length === 1);
+    }
   }
 
   for (const slot of slots) {
@@ -555,7 +558,10 @@ function showLibraryPrompt(s) {
     prompt.innerHTML =
       '<h1>Select a book</h1><p>Choose a Ready to Read Phonics Plus book in the Read Together app on your phone.</p>';
     const spread = document.getElementById('spread');
-    if (spread) spread.hidden = true;
+    if (spread) {
+      spread.hidden = true;
+      spread.classList.remove('single-page');
+    }
   }
   if (s.setStatus) s.setStatus('Waiting for a book selection');
 }

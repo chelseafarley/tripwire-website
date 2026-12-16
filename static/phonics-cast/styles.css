@@ -23,6 +23,7 @@ html, body {
 }
 
 #spread {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -31,6 +32,13 @@ html, body {
   max-height: 100%;
   height: 100%;
   width: 100%;
+}
+
+#spread.single-page .page-slot:not([hidden]) {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
 }
 
 .page-slot {
