@@ -272,9 +272,9 @@ export function createReceiverRuntime({ slots, canvas, overlay, setStatus }) {
     // Cast receivers still ship an old Chromium. The worker calls
     // Array.prototype.at during startup, so polyfills must run first.
     const base = new URL('.', window.location.href);
-    const polyfillSrc = new URL('cast-polyfills.js?v=20261217a', base).href;
-    const pdfSrc = new URL('vendor/pdfjs/pdf.js?v=20261217a', base).href;
-    const workerSrc = new URL('vendor/pdfjs/pdf.worker.js?v=20261217a', base).href;
+    const polyfillSrc = new URL('cast-polyfills.js?v=20261217b', base).href;
+    const pdfSrc = new URL('vendor/pdfjs/pdf.js?v=20261217b', base).href;
+    const workerSrc = new URL('vendor/pdfjs/pdf.worker.js?v=20261217b', base).href;
     if (!window.__castPolyfills || typeof Array.prototype.at !== 'function') {
       window.__castPolyfills = false;
       await loadScript(polyfillSrc);
@@ -440,7 +440,10 @@ async function renderPageCanvas(pdfDoc, pageIndex, maxW, maxH) {
   const canvas = document.createElement('canvas');
   canvas.width = viewport.width;
   canvas.height = viewport.height;
-  const task = page.render({ canvasContext: canvas.getContext('2d'), viewport });
+  const canvasContext = canvas.getContext('2d', { alpha: false });
+  canvasContext.fillStyle = '#ffffff';
+  canvasContext.fillRect(0, 0, canvas.width, canvas.height);
+  const task = page.render({ canvasContext, viewport });
   await task.promise;
   return { canvas, viewport, task };
 }
@@ -460,7 +463,9 @@ function paintCachedPage(slot, entry) {
     slot.overlay.style.width = '';
     slot.overlay.style.height = '';
   }
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { alpha: false });
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(entry.canvas, 0, 0);
 }
 

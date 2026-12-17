@@ -11581,7 +11581,11 @@ class CanvasGraphics {
     this.ctx.fillStyle = background || "#ffffff";
     this.ctx.fillRect(0, 0, width, height);
     this.ctx.fillStyle = savedFillStyle;
-    if (transparency) {
+    // Cast Chromium drops text painted onto PDF.js's transparent page canvas.
+    // Teaching-notes pages use Multiply, so PDF.js takes that path and the TV
+    // shows empty boxes. Story pages already paint on this opaque canvas.
+    const useTransparentPageCanvas = false;
+    if (useTransparentPageCanvas && transparency) {
       const transparentCanvas = this.cachedCanvases.getCanvas("transparent", width, height);
       this.compositeCtx = this.ctx;
       this.transparentCanvas = transparentCanvas.canvas;
