@@ -272,9 +272,9 @@ export function createReceiverRuntime({ slots, canvas, overlay, setStatus }) {
     // Cast receivers still ship an old Chromium. The worker calls
     // Array.prototype.at during startup, so polyfills must run first.
     const base = new URL('.', window.location.href);
-    const polyfillSrc = new URL('cast-polyfills.js?v=20261217b', base).href;
-    const pdfSrc = new URL('vendor/pdfjs/pdf.js?v=20261217b', base).href;
-    const workerSrc = new URL('vendor/pdfjs/pdf.worker.js?v=20261217b', base).href;
+    const polyfillSrc = new URL('cast-polyfills.js?v=20261217c', base).href;
+    const pdfSrc = new URL('vendor/pdfjs/pdf.js?v=20261217c', base).href;
+    const workerSrc = new URL('vendor/pdfjs/pdf.worker.js?v=20261217c', base).href;
     if (!window.__castPolyfills || typeof Array.prototype.at !== 'function') {
       window.__castPolyfills = false;
       await loadScript(polyfillSrc);
@@ -538,6 +538,9 @@ async function ensureBookLoaded(s, data, book) {
       // Cast can expose OffscreenCanvas and still fail to turn PDF images into
       // bitmaps, which leaves picture pages blank. Raw image data still paints.
       isOffscreenCanvasSupported: false,
+      // Teaching-notes text is set in Tipu. Cast Chromium can fail those
+      // FontFace loads, so PDF.js draws the embedded glyph outlines instead.
+      disableFontFace: true,
     }).promise;
     s.setBook(data.bookId, doc);
   }

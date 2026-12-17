@@ -11853,7 +11853,10 @@ class CanvasGraphics {
           this.ctx.globalAlpha = value;
           break;
         case "BM":
-          this.ctx.globalCompositeOperation = value;
+          // Multiply on these teaching-notes boxes is only a dark stroke over
+          // white paper. Cast Chromium can drop multiply paints, so draw them
+          // as normal strokes instead.
+          this.ctx.globalCompositeOperation = value === "multiply" ? "source-over" : value;
           break;
         case "SMask":
           this.current.activeSMask = value ? this.tempSMask : null;
@@ -12621,35 +12624,37 @@ class CanvasGraphics {
       scaleY = drawnHeight / MAX_GROUP_SIZE;
       drawnHeight = MAX_GROUP_SIZE;
     }
-    this.current.startNewPathAndClipBox([0, 0, drawnWidth, drawnHeight]);
     let cacheId = "groupAt" + this.groupLevel;
     if (group.smask) {
       cacheId += "_smask_" + this.smaskCounter++ % 2;
     }
+    // Cast Chromium drops strokes composited from PDF.js's transparent group
+    // canvas. Teaching-notes boxes are painted in those groups, so ordinary
+    // groups stay on the page canvas. Soft-mask groups still need the scratch
+    // canvas.
+    if (!group.smask) {
+      this.groupStack.push(currentCtx);
+      this.groupLevel++;
+      return;
+    }
+    this.current.startNewPathAndClipBox([0, 0, drawnWidth, drawnHeight]);
     const scratchCanvas = this.cachedCanvases.getCanvas(cacheId, drawnWidth, drawnHeight);
     const groupCtx = scratchCanvas.context;
     groupCtx.scale(1 / scaleX, 1 / scaleY);
     groupCtx.translate(-offsetX, -offsetY);
     groupCtx.transform(...currentTransform);
-    if (group.smask) {
-      this.smaskStack.push({
-        canvas: scratchCanvas.canvas,
-        context: groupCtx,
-        offsetX,
-        offsetY,
-        scaleX,
-        scaleY,
-        subtype: group.smask.subtype,
-        backdrop: group.smask.backdrop,
-        transferMap: group.smask.transferMap || null,
-        startTransformInverse: null
-      });
-    } else {
-      currentCtx.setTransform(1, 0, 0, 1, 0, 0);
-      currentCtx.translate(offsetX, offsetY);
-      currentCtx.scale(scaleX, scaleY);
-      currentCtx.save();
-    }
+    this.smaskStack.push({
+      canvas: scratchCanvas.canvas,
+      context: groupCtx,
+      offsetX,
+      offsetY,
+      scaleX,
+      scaleY,
+      subtype: group.smask.subtype,
+      backdrop: group.smask.backdrop,
+      transferMap: group.smask.transferMap || null,
+      startTransformInverse: null
+    });
     copyCtxState(currentCtx, groupCtx);
     this.ctx = groupCtx;
     this.setGState([["BM", "source-over"], ["ca", 1], ["CA", 1]]);
@@ -12669,15 +12674,7 @@ class CanvasGraphics {
       this.tempSMask = this.smaskStack.pop();
       this.restore();
     } else {
-      this.ctx.restore();
-      const currentMtx = (0, _display_utils.getCurrentTransform)(this.ctx);
       this.restore();
-      this.ctx.save();
-      this.ctx.setTransform(...currentMtx);
-      const dirtyBox = _util.Util.getAxialAlignedBoundingBox([0, 0, groupCtx.canvas.width, groupCtx.canvas.height], currentMtx);
-      this.ctx.drawImage(groupCtx.canvas, 0, 0);
-      this.ctx.restore();
-      this.compose(dirtyBox);
     }
   }
   beginAnnotation(id, rect, transform, matrix, hasOwnCanvas) {

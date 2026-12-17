@@ -6,7 +6,7 @@
  * same-origin fixture/authorized assets are loaded.
  */
 
-import { validateStateMessage, applyState, createReceiverRuntime } from './protocol.js?v=20261217b';
+import { validateStateMessage, applyState, createReceiverRuntime } from './protocol.js?v=20261217c';
 
 const NAMESPACE = 'urn:x-cast:com.readtogether.phonics.v1';
 const statusEl = document.getElementById('status');
@@ -34,6 +34,9 @@ async function boot() {
     options.customNamespaces = Object.assign({}, options.customNamespaces, {
       [NAMESPACE]: cast.framework.system.MessageType.JSON,
     });
+    // This receiver never plays media. Without this, CAF closes the session
+    // after about five minutes even while the phone is sending page updates.
+    options.disableIdleTimeout = true;
 
     context.addCustomMessageListener(NAMESPACE, (event) => {
       handleMessage(parseMessage(event.data), (reply) => {
